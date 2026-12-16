@@ -90,3 +90,39 @@ jobs:
       - name: Test
         run: |
           cargo test --locked --all
+
+  live_blocking:
+    name: Live Blocking (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Rust Toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+
+      - name: Build
+        run: |
+          cargo build --locked
+
+      # Hosted runners are throwaway machines with root, so this is the one place the real firewall backends run.
+      - name: Block and release a live node
+        if: ${{ runner.os != 'Windows' }}
+        run: |
+          sudo python3 scripts/e2e_block.py target/debug/routeopt
+
+      - name: Block and release a live node (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          python scripts/e2e_block.py target/debug/routeopt.exe
