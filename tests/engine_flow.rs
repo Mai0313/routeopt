@@ -1720,3 +1720,125 @@ fn shared_ip_across_multiple_ports_isolates_port_rules_and_set_ports() {
 
     handle.shutdown();
 }
+
+#[test]
+fn live_nodes_are_probed_again_and_blocked_once_they_turn_bad() {
+    let dir = TempDirGuard::new("reprobe-interval");
+    let harness = build_harness(true, false);
+    harness
+        .monitor_state
+        .lock()
+        .unwrap()
+        .connections_by_target
+        .insert(
+            "alpha".to_string(),
+            vec![conn(
+                "alpha",
+                1001,
+                Some("/mock/alpha"),
+                51001,
+                "1.2.3.20",
+                443,
+            )],
+        );
+
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_clone = Arc::clone(&calls);
+    let mut handle = spawn_engine_with_prober(
+        EngineOptions {
+            config: AppConfig {
+                reprobe_interval_ms: 60,
+                ..fast_config(&["alpha"])
+            },
+            config_dir: dir.path().to_path_buf(),
+            dry_run: false,
+        },
+        harness.platform,
+        move |_ip, _port, _cfg, _cancel| {
+            let mut count = calls_clone.lock().unwrap();
+            *count += 1;
+            if *count <= 2 {
+                metrics_ok(20.0, 5.0)
+            } else {
+                metrics_ok(400.0, 5.0)
+            }
+        },
+    )
+    .expect("spawn engine");
+
+    let snap = wait_for_snapshot(&handle, Duration::from_secs(3), |s| s.nodes.len() == 1);
+    assert_eq!(snap.nodes[0].status, NodeStatus::Good);
+
+    let snap = wait_for_snapshot(&handle, Duration::from_secs(3), |s| {
+        s.nodes[0].status == NodeStatus::Blocked
+    });
+    assert_eq!(snap.nodes[0].metrics.unwrap().median_ms, Some(400.0));
+    assert_eq!(*calls.lock().unwrap(), 3);
+
+    handle.shutdown();
+}
+
+#[test]
+fn loss_that_keeps_recurring_blocks_a_node_no_single_probe_condemns() {
+    let dir = TempDirGuard::new("loss-window");
+    let harness = build_harness(true, false);
+    let lossy: IpAddr = "1.2.3.30".parse().unwrap();
+    let clean: IpAddr = "1.2.4.31".parse().unwrap();
+    harness
+        .monitor_state
+        .lock()
+        .unwrap()
+        .connections_by_target
+        .insert(
+            "alpha".to_string(),
+            vec![
+                conn("alpha", 1001, Some("/mock/alpha"), 51001, "1.2.3.30", 443),
+                conn("alpha", 1001, Some("/mock/alpha"), 51002, "1.2.4.31", 443),
+            ],
+        );
+
+    let clean_calls = Arc::new(Mutex::new(0usize));
+    let clean_calls_clone = Arc::clone(&clean_calls);
+    let mut handle = spawn_engine_with_prober(
+        EngineOptions {
+            config: AppConfig {
+                reprobe_interval_ms: 40,
+                ..fast_config(&["alpha"])
+            },
+            config_dir: dir.path().to_path_buf(),
+            dry_run: false,
+        },
+        harness.platform,
+        move |ip, _port, _cfg, _cancel| {
+            if ip == lossy {
+                ProbeMetrics {
+                    success: 4,
+                    ..metrics_ok(30.0, 5.0)
+                }
+            } else {
+                *clean_calls_clone.lock().unwrap() += 1;
+                metrics_ok(30.0, 5.0)
+            }
+        },
+    )
+    .expect("spawn engine");
+
+    let snap = wait_for_snapshot(&handle, Duration::from_secs(3), |s| {
+        s.nodes
+            .iter()
+            .any(|n| n.ip == lossy && n.status == NodeStatus::Blocked)
+    });
+    let lossy_node = snap.nodes.iter().find(|n| n.ip == lossy).unwrap();
+    assert_eq!(
+        lossy_node.block_reason.as_deref(),
+        Some("ok 12/15 over 3 probes")
+    );
+
+    let snap = wait_for_snapshot(&handle, Duration::from_secs(3), |_| {
+        *clean_calls.lock().unwrap() >= 6
+    });
+    let clean_node = snap.nodes.iter().find(|n| n.ip == clean).unwrap();
+    assert_eq!(clean_node.status, NodeStatus::Good);
+
+    handle.shutdown();
+}
