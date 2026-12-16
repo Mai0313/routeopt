@@ -4,6 +4,7 @@ use std::fs;
 use std::mem::offset_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::IntoRawHandle;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -36,19 +37,22 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Console::{
-    CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT, SetConsoleCtrlHandler,
+    AttachConsole, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT, FreeConsole,
+    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetStdHandle,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-    TerminateProcess,
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess, OpenProcessToken,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
 
 use crate::core::model::{ActiveConnection, PlatformInfo, parse_subnet_prefix};
@@ -257,10 +261,11 @@ pub fn is_process_elevated() -> bool {
     result.is_ok() && elevation.TokenIsElevated != 0
 }
 
-/// Starts another copy of this program with `args` behind a UAC prompt.
+/// Runs another copy of this program with `args` behind a UAC prompt and returns its exit code.
 ///
-/// Fails when the user declines the prompt or the copy cannot be started.
-pub fn relaunch_elevated(args: &[OsString]) -> Result<(), PlatformError> {
+/// The copy starts without a window; it is expected to move onto this process's console with
+/// [`attach_console`]. Fails when the user declines the prompt or the copy cannot be started.
+pub fn relaunch_elevated(args: &[OsString]) -> Result<u32, PlatformError> {
     let exe = to_wide_null(std::env::current_exe()?.as_os_str());
     let directory = to_wide_null(std::env::current_dir()?.as_os_str());
     let verb = to_wide_null_str("runas");
@@ -272,18 +277,59 @@ pub fn relaunch_elevated(args: &[OsString]) -> Result<(), PlatformError> {
 
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(exe.as_ptr()),
         lpParameters: PCWSTR(parameters.as_ptr()),
         lpDirectory: PCWSTR(directory.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
+        nShow: SW_HIDE.0,
         ..Default::default()
     };
     // SAFETY: `info` is fully initialized and every string it points at is NUL-terminated and
     // outlives the call.
     unsafe { ShellExecuteExW(&mut info) }
-        .map_err(|err| PlatformError::OsError(format!("could not restart elevated: {err}")))
+        .map_err(|err| PlatformError::OsError(format!("could not restart elevated: {err}")))?;
+
+    let mut exit_code = 1;
+    // SAFETY: `SEE_MASK_NOCLOSEPROCESS` hands back a process handle this function owns.
+    unsafe {
+        // The console is the copy's now, and so is Ctrl+C.
+        let _ = SetConsoleCtrlHandler(None, true);
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let _ = GetExitCodeProcess(info.hProcess, &mut exit_code);
+        let _ = CloseHandle(info.hProcess);
+        let _ = SetConsoleCtrlHandler(None, false);
+    }
+    Ok(exit_code)
+}
+
+/// Moves this process onto the console of process `pid`, leaving the one it started with.
+pub fn attach_console(pid: u32) -> Result<(), PlatformError> {
+    // SAFETY: neither call takes a pointer.
+    unsafe {
+        let _ = FreeConsole();
+        AttachConsole(pid)
+    }
+    .map_err(|err| PlatformError::OsError(format!("could not attach to the console: {err}")))?;
+
+    // The standard handles still name the console this process left.
+    for (device, slots) in [
+        ("CONIN$", &[STD_INPUT_HANDLE][..]),
+        ("CONOUT$", &[STD_OUTPUT_HANDLE, STD_ERROR_HANDLE][..]),
+    ] {
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(device)?
+            .into_raw_handle();
+        for &slot in slots {
+            // SAFETY: `handle` is an open console handle that is never closed.
+            unsafe { SetStdHandle(slot, HANDLE(handle)) }.map_err(|err| {
+                PlatformError::OsError(format!("could not attach to the console: {err}"))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Appends `arg` to a command line, quoted so `CommandLineToArgvW` reads it back unchanged.

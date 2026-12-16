@@ -139,3 +139,8 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         run: |
           python scripts/e2e_block.py target/debug/routeopt.exe
+
+      - name: Run on the console of a lower-integrity process (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          python scripts/e2e_elevate.py target/debug/routeopt.exe

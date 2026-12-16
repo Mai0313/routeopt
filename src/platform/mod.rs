@@ -146,19 +146,20 @@ impl Drop for PlatformBackend {
 /// Restarts this program with the rights live blocking needs, asking through the OS prompt.
 /// The copy gets this process's arguments followed by `extra_args`.
 ///
-/// Returns `true` once the privileged copy has started, which means the caller should exit.
+/// Returns the privileged copy's exit code once it has finished, which means the caller should
+/// exit with it, or `None` when no copy ran.
 /// Only Windows can do this from inside the process; elsewhere the user starts it with `sudo`.
-pub fn relaunch_elevated(extra_args: &[std::ffi::OsString]) -> bool {
+pub fn relaunch_elevated(extra_args: &[std::ffi::OsString]) -> Option<u32> {
     #[cfg(windows)]
     {
         let mut args: Vec<_> = std::env::args_os().skip(1).collect();
         args.extend_from_slice(extra_args);
-        windows::relaunch_elevated(&args).is_ok()
+        windows::relaunch_elevated(&args).ok()
     }
     #[cfg(not(windows))]
     {
         let _ = extra_args;
-        false
+        None
     }
 }
 
