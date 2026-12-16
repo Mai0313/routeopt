@@ -22,7 +22,7 @@ This repository implements `routeopt` (Route Optimizer; Cargo package, library c
 
 - Keep `Cargo.toml` at version `0.0.0`; `build.rs` embeds git-derived version metadata and `.github/workflows/build_release.yml` injects the release version on `v*` tags.
 - Keep existing template capabilities intact (`docker/`, `cli/nodejs/`, `cli/python/`, `.devcontainer/`, `.github/`, `Makefile`, `README*.md`, and all README badges).
-- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends.
+- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends. The exception is `scripts/e2e_block.py`, which drives the real firewall backend and runs only in the `Live Blocking` CI job on throwaway runners.
 - Run these checks before opening or updating a pull request:
 
 ```bash
