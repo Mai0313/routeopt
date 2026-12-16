@@ -65,6 +65,17 @@ def socket_reaches(ip: str) -> bool:
         return False
 
 
+def connection_is_open(ip: str) -> bool:
+    """Returns whether the OS still holds an established TCP connection to `ip`."""
+    if sys.platform.startswith("linux"):
+        command = ["ss", "-Htn", "state", "established", "dst", ip]
+        listing = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        return bool(listing.strip())
+    listing = subprocess.run(["netstat", "-an"], capture_output=True, text=True, check=True).stdout
+    endpoint = f"{ip}:443" if IS_WINDOWS else f"{ip}.443"
+    return any(endpoint in line and "ESTABLISHED" in line for line in listing.splitlines())
+
+
 def pump(stream, lines: "queue.Queue[str]") -> None:
     for line in stream:
         print(f"  routeopt | {line.rstrip()}", flush=True)
@@ -152,17 +163,22 @@ def main() -> None:
         if socket_reaches(ip) != IS_WINDOWS:
             fail("the block's scope does not match the backend (per-app on Windows only)")
 
-        try:
-            holder.wait(timeout=20)
-            print(f"held connection: closed (curl exit {holder.returncode})", flush=True)
-        except subprocess.TimeoutExpired:
-            print("held connection: still open", flush=True)
+        # The process can outlive its connection while it drains what the kernel buffered, so ask the OS.
+        deadline = time.monotonic() + 20
+        while connection_is_open(ip):
+            if time.monotonic() > deadline:
+                fail(f"the connection to {ip} opened before the block is still established")
+            time.sleep(1)
+        print("connection opened before the block: closed", flush=True)
 
         stop(routeopt)
 
         print(f"new connection to {ip} after routeopt exited:", flush=True)
         if not curl_reaches(curl, ip):
             fail(f"{ip} is still blocked after routeopt exited")
+        with socket.create_connection((ip, 443), timeout=8):
+            if not connection_is_open(ip):
+                fail("an open connection was not listed, so the earlier check proved nothing")
         print("PASS: blocked while running, released on exit", flush=True)
     finally:
         for process in (routeopt, holder):
