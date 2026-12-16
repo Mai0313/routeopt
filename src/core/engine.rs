@@ -2388,6 +2388,7 @@ where
             running,
             auto_block: self.auto_block,
             dry_run: self.dry_run,
+            enforcing: !self.dry_run && self.blocker_active,
             platform: self.platform.info.clone(),
             config: self.config.clone(),
             targets: self.ordered_targets(),

@@ -606,6 +606,7 @@ mod tests {
             running: true,
             auto_block: true,
             dry_run: false,
+            enforcing: elevated,
             platform: PlatformInfo {
                 os: "windows".to_string(),
                 backend_name: "windows-wfp".to_string(),
@@ -765,6 +766,8 @@ mod tests {
             let (out, hit_map) = render_frame(w, h, &snap, &mut state, now);
             assert!(out.contains("routeopt"));
             assert!(out.contains("OBSERVE ONLY"));
+            assert!(out.contains("NOT BLOCKING"));
+            assert!(!out.contains("ACTIVE"));
             assert!(out.contains("No targets configured"));
             assert!(
                 hit_map
