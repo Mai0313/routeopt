@@ -41,7 +41,7 @@ uv tool install routeopt
 ## 使用方式
 
 ```bash
-# 啟動支援滑鼠操作的 Compact TUI（實際封鎖需於 Windows 使用系統管理員權限或於 macOS、Linux 使用 sudo）
+# 啟動支援滑鼠操作的 Compact TUI（實際封鎖在 Windows 需要系統管理員權限，啟動時會自動要求；在 macOS、Linux 需使用 sudo）
 routeopt --target douyin
 
 # 僅監測連線與延遲探測，不寫入防火牆規則

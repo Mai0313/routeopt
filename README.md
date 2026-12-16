@@ -41,7 +41,7 @@ uv tool install routeopt
 ## Usage
 
 ```bash
-# Run with the mouse-driven Compact TUI (requires Administrator on Windows or sudo on macOS and Linux for live blocking)
+# Run with the mouse-driven Compact TUI (live blocking needs Administrator rights on Windows, which it asks for, or sudo on macOS and Linux)
 routeopt --target douyin
 
 # Inspect connections and latency probes without modifying OS firewall rules
