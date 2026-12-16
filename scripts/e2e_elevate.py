@@ -218,6 +218,8 @@ def inspect(owner_pid: int) -> None:
 
 
 def main() -> int:
+    # The interface draws box characters a runner's code page cannot print.
+    sys.stdout.reconfigure(errors="replace")
     binary = sys.argv[1]
     token = own_token()
     level = integrity_level(token)
