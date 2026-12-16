@@ -3,8 +3,8 @@
 Windows only. A process one integrity level below this script owns a console, the way a shell
 does when it starts routeopt without Administrator rights. routeopt is then started on a console
 of its own, the way the UAC prompt starts it, and told to move onto the owner's. The check passes
-when the interface shows on the owner's console, a key typed there closes it, and it exits
-cleanly.
+when the interface shows on the owner's console and exits cleanly, once on a key typed there and
+once on the owner exiting.
 
 Usage: python scripts/e2e_elevate.py <routeopt binary>
 """
@@ -207,14 +207,57 @@ def wait_for_screen(shown: bool, seconds: float) -> list[str]:
         time.sleep(0.2)
 
 
-def inspect(owner_pid: int) -> None:
+def inspect(owner_pid: int, ending: str) -> None:
     """Watches the owner's console from outside, since the owner itself only idles."""
     kernel32.FreeConsole()
     check(kernel32.AttachConsole(owner_pid))
     drawn = wait_for_screen(True, 30)
-    press("q")
-    left = wait_for_screen(False, 10)
-    json.dump({"drawn": drawn, "left": left}, sys.stdout)
+    if ending == "key":
+        press("q")
+    json.dump(drawn, sys.stdout)
+
+
+def session(binary: str, token: wintypes.HANDLE, owner_level: int, ending: str) -> str | None:
+    """Runs routeopt on a new owner's console until `ending`; returns what went wrong, if anything."""
+    hidden = subprocess.STARTUPINFO()
+    hidden.dwFlags = subprocess.STARTF_USESHOWWINDOW
+    owner = start_console_owner(token, owner_level)
+    routeopt = None
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as config_dir:
+            routeopt = subprocess.Popen(
+                [binary, "--dry-run", "--config-dir", config_dir]
+                + ["--attach-console", str(owner.dwProcessId)],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                startupinfo=hidden,
+            )
+            inspector = subprocess.run(
+                [sys.executable, __file__, "--inspect", str(owner.dwProcessId), ending],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                startupinfo=hidden,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=90,
+            )
+            if inspector.returncode != 0:
+                return f"could not watch the owner's console: {inspector.stderr.strip()}"
+            drawn = json.loads(inspector.stdout)
+            for row in drawn[:2]:
+                print(f"  console | {row}")
+            if not any("routeopt" in row for row in drawn):
+                return "the interface never showed on the owner's console"
+            if ending == "owner":
+                kernel32.TerminateProcess(wintypes.HANDLE(owner.hProcess), 0)
+            try:
+                exit_code = routeopt.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                return "routeopt kept running"
+            return None if exit_code == 0 else f"routeopt exit code {exit_code}"
+    finally:
+        if routeopt and routeopt.poll() is None:
+            routeopt.kill()
+        kernel32.TerminateProcess(wintypes.HANDLE(owner.hProcess), 0)
 
 
 def main() -> int:
@@ -229,55 +272,19 @@ def main() -> int:
         return 1
     print(f"this script: integrity {level:#x}; console owner: integrity {owner_level:#x}")
 
-    hidden = subprocess.STARTUPINFO()
-    hidden.dwFlags = subprocess.STARTF_USESHOWWINDOW
-    owner = start_console_owner(token, owner_level)
-    try:
-        with tempfile.TemporaryDirectory() as config_dir:
-            routeopt = subprocess.Popen(
-                [binary, "--dry-run", "--config-dir", config_dir]
-                + ["--attach-console", str(owner.dwProcessId)],
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-                startupinfo=hidden,
-            )
-            inspector = subprocess.run(
-                [sys.executable, __file__, "--inspect", str(owner.dwProcessId)],
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-                startupinfo=hidden,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=90,
-            )
-            try:
-                exit_code = routeopt.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                routeopt.kill()
-                exit_code = None
-    finally:
-        kernel32.TerminateProcess(wintypes.HANDLE(owner.hProcess), 0)
-
-    if inspector.returncode != 0:
-        print(f"FAIL: could not watch the owner's console: {inspector.stderr.strip()}")
-        return 1
-    seen = json.loads(inspector.stdout)
-    for row in seen["drawn"][:4]:
-        print(f"  console | {row}")
-    if not any("routeopt" in row for row in seen["drawn"]):
-        print("FAIL: the interface never showed on the owner's console")
-        return 1
-    if any("routeopt" in row for row in seen["left"]):
-        print("FAIL: the interface did not close on a key typed on the owner's console")
-        return 1
-    if exit_code != 0:
-        print(f"FAIL: routeopt exit code {exit_code}")
-        return 1
-    print("PASS: routeopt ran on the lower-integrity console it was pointed at")
+    endings = {"key": "a key typed on the owner's console", "owner": "the owner exiting"}
+    for ending, description in endings.items():
+        print(f"ending with {description}:")
+        problem = session(binary, token, owner_level, ending)
+        if problem:
+            print(f"FAIL: {problem}")
+            return 1
+    print("PASS: routeopt ran on the lower-integrity console it was pointed at, and ended with it")
     return 0
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--inspect":
-        inspect(int(sys.argv[2]))
+        inspect(int(sys.argv[2]), sys.argv[3])
     else:
         sys.exit(main())

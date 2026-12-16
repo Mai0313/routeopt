@@ -144,3 +144,8 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         run: |
           python scripts/e2e_elevate.py target/debug/routeopt.exe
+
+      - name: Restart with Administrator rights (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          cargo test --locked --lib -- --ignored live_relaunch
