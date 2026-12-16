@@ -165,6 +165,8 @@ pub struct EngineSnapshot {
     pub running: bool,
     pub auto_block: bool,
     pub dry_run: bool,
+    /// Whether firewall rules are really applied: `false` in dry-run and when the backend could not start.
+    pub enforcing: bool,
     pub platform: PlatformInfo,
     pub config: AppConfig,
     pub targets: Vec<TargetInfo>,

@@ -322,6 +322,8 @@ fn render_chrome_bar(
 
     let mode_label = if snapshot.dry_run {
         "[◈ DRY-RUN]"
+    } else if !snapshot.enforcing {
+        "[✕ NOT BLOCKING]"
     } else if snapshot.auto_block {
         "[● ACTIVE]"
     } else {
@@ -329,6 +331,8 @@ fn render_chrome_bar(
     };
     let mode_color = if snapshot.dry_run {
         theme.accent
+    } else if !snapshot.enforcing {
+        theme.bad
     } else if snapshot.auto_block {
         theme.good
     } else {
@@ -513,7 +517,11 @@ fn render_kpi_strip(frame: &mut Frame, area: Rect, snapshot: &EngineSnapshot, th
         ),
         Span::styled(" · ", Style::default().fg(theme.dim)),
         Span::styled(
-            format!("{blocked_count} blk"),
+            if snapshot.enforcing {
+                format!("{blocked_count} blk")
+            } else {
+                format!("{blocked_count} bad")
+            },
             Style::default().fg(if blocked_count > 0 {
                 theme.bad
             } else {
@@ -532,15 +540,16 @@ fn render_kpi_strip(frame: &mut Frame, area: Rect, snapshot: &EngineSnapshot, th
 
     // Card 3: Active Firewall Rules
     let live_sockets: usize = snapshot.nodes.iter().map(|n| n.active_connections).sum();
+    let rule_count = if snapshot.enforcing {
+        snapshot.active_block_count
+    } else {
+        0
+    };
     let rules_line = Line::from(vec![
         Span::styled(
-            format!("{} rules", snapshot.active_block_count),
+            format!("{rule_count} rules"),
             Style::default()
-                .fg(if snapshot.active_block_count > 0 {
-                    theme.bad
-                } else {
-                    theme.fg
-                })
+                .fg(if rule_count > 0 { theme.bad } else { theme.fg })
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
