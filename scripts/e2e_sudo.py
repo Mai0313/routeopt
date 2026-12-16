@@ -42,6 +42,7 @@ def run(binary: str, extra_args: list[str]) -> tuple[int | None, bytes]:
             os.execv(binary, [binary, "--config-dir", config_dir, *extra_args])
 
         seen = b""
+        answered = 0
         pressed = False
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -50,6 +51,10 @@ def run(binary: str, extra_args: list[str]) -> tuple[int | None, bytes]:
             finished, status = os.waitpid(pid, os.WNOHANG)
             if finished:
                 return os.waitstatus_to_exitcode(status), seen + read_some(terminal)
+            # A terminal answers the interface's question about where the cursor is.
+            for _ in range(seen.count(b"\x1b[6n") - answered):
+                os.write(terminal, b"\x1b[1;1R")
+                answered += 1
             if not pressed and any(marker in seen for marker in MARKERS):
                 os.write(terminal, b"q")
                 pressed = True
