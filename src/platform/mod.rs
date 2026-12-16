@@ -143,6 +143,22 @@ impl Drop for PlatformBackend {
     }
 }
 
+/// Restarts this program with the rights live blocking needs, asking through the OS prompt.
+///
+/// Returns `true` once the privileged copy has started, which means the caller should exit.
+/// Only Windows can do this from inside the process; elsewhere the user starts it with `sudo`.
+pub fn relaunch_elevated() -> bool {
+    #[cfg(windows)]
+    {
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        windows::relaunch_elevated(&args).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Creates the platform backend for the current operating system.
 ///
 /// When `dry_run` is `true`, live OS connection monitoring stays active while firewall

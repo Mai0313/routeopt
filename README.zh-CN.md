@@ -78,6 +78,7 @@ routeopt --version
 | `--probe <IP[:PORT]>`      | 对 `IP`（默认端口 `443`）或 `IP:PORT` 执行单次 TCP 探测，不修改防火墙规则也不启动 TUI。 |
 | `--no-auto-block`          | 启动时先暂停自动封锁。                                                                  |
 | `--no-ipv6`                | 禁用 IPv6 连接监测与封锁。                                                              |
+| `--no-elevate`             | 未以管理员权限启动时，不弹出提权提示（Windows）。                                       |
 
 ### TUI 鼠标与快捷键
 

@@ -47,6 +47,8 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
     TerminateProcess,
 };
+use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
 
 use crate::core::model::{ActiveConnection, PlatformInfo, parse_subnet_prefix};
@@ -253,6 +255,71 @@ pub fn is_process_elevated() -> bool {
         )
     };
     result.is_ok() && elevation.TokenIsElevated != 0
+}
+
+/// Starts another copy of this program with `args` behind a UAC prompt.
+///
+/// Fails when the user declines the prompt or the copy cannot be started.
+pub fn relaunch_elevated(args: &[OsString]) -> Result<(), PlatformError> {
+    let exe = to_wide_null(std::env::current_exe()?.as_os_str());
+    let directory = to_wide_null(std::env::current_dir()?.as_os_str());
+    let verb = to_wide_null_str("runas");
+    let mut parameters = Vec::new();
+    for arg in args {
+        append_quoted_arg(&mut parameters, arg);
+    }
+    parameters.push(0);
+
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        lpDirectory: PCWSTR(directory.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `info` is fully initialized and every string it points at is NUL-terminated and
+    // outlives the call.
+    unsafe { ShellExecuteExW(&mut info) }
+        .map_err(|err| PlatformError::OsError(format!("could not restart elevated: {err}")))
+}
+
+/// Appends `arg` to a command line, quoted so `CommandLineToArgvW` reads it back unchanged.
+fn append_quoted_arg(command_line: &mut Vec<u16>, arg: &OsStr) {
+    const QUOTE: u16 = b'"' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+
+    if !command_line.is_empty() {
+        command_line.push(u16::from(b' '));
+    }
+    let units: Vec<u16> = arg.encode_wide().collect();
+    let plain = !units.is_empty()
+        && !units
+            .iter()
+            .any(|&unit| unit == u16::from(b' ') || unit == u16::from(b'\t') || unit == QUOTE);
+    if plain {
+        command_line.extend(units);
+        return;
+    }
+
+    // Backslashes are literal unless they run up to a quote, where each needs doubling.
+    command_line.push(QUOTE);
+    let mut backslashes = 0;
+    for unit in units {
+        if unit == BACKSLASH {
+            backslashes += 1;
+        } else {
+            if unit == QUOTE {
+                command_line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+            }
+            backslashes = 0;
+        }
+        command_line.push(unit);
+    }
+    command_line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
+    command_line.push(QUOTE);
 }
 
 struct ConsoleCloseState {
@@ -1734,6 +1801,56 @@ mod tests {
                     is_ipv6: false,
                 }
             );
+        }
+    }
+
+    mod elevated_relaunch {
+        use super::*;
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::UI::Shell::CommandLineToArgvW;
+
+        /// Splits a command line the way the relaunched process will.
+        fn split(command_line: &[u16]) -> Vec<OsString> {
+            let mut wide: Vec<u16> = "routeopt.exe ".encode_utf16().collect();
+            wide.extend_from_slice(command_line);
+            wide.push(0);
+            let mut count = 0;
+            // SAFETY: `wide` is NUL-terminated and `count` is a valid out-pointer.
+            let argv = unsafe { CommandLineToArgvW(PCWSTR(wide.as_ptr()), &mut count) };
+            assert!(!argv.is_null());
+            // SAFETY: on success `argv` points at `count` NUL-terminated strings.
+            let args = (1..count as usize)
+                .map(|idx| OsString::from_wide(unsafe { (*argv.add(idx)).as_wide() }))
+                .collect();
+            // SAFETY: `argv` came from `CommandLineToArgvW`, which allocates with `LocalAlloc`.
+            unsafe { LocalFree(Some(HLOCAL(argv.cast()))) };
+            args
+        }
+
+        #[test]
+        fn quoted_arguments_survive_the_round_trip() {
+            let args: Vec<OsString> = [
+                "--target",
+                "douyin",
+                "--config-dir",
+                r"C:\Users\Some One\App Data\",
+                "--app-path",
+                r#"app=C:\dir with "quotes"\app.exe"#,
+                "",
+                r"trailing\\",
+                r#"\\"mixed\"#,
+                "tab\there",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+
+            let mut command_line = Vec::new();
+            for arg in &args {
+                append_quoted_arg(&mut command_line, arg);
+            }
+
+            assert_eq!(split(&command_line), args);
         }
     }
 
