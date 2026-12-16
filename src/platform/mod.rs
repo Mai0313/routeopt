@@ -148,17 +148,36 @@ impl Drop for PlatformBackend {
 ///
 /// Returns the privileged copy's exit code once it has finished, which means the caller should
 /// exit with it, or `None` when no copy ran.
-/// Only Windows can do this from inside the process; elsewhere the user starts it with `sudo`.
+/// On Unix the copy takes this process's place through `sudo`, so a call that works never returns.
 pub fn relaunch_elevated(extra_args: &[std::ffi::OsString]) -> Option<u32> {
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    args.extend_from_slice(extra_args);
     #[cfg(windows)]
     {
-        let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-        args.extend_from_slice(extra_args);
         windows::relaunch_elevated(&args).ok()
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let _ = extra_args;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let exe = std::env::current_exe().ok()?;
+        // Asking whether the command is allowed settles the password first, and leaves this
+        // process running when the answer is no.
+        let allowed = Command::new("sudo")
+            .args(["-l", "--"])
+            .arg(&exe)
+            .args(&args)
+            .stdout(Stdio::null())
+            .status();
+        if allowed.is_ok_and(|status| status.success()) {
+            let _ = Command::new("sudo").arg("--").arg(exe).args(args).exec();
+        }
+        None
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = args;
         None
     }
 }

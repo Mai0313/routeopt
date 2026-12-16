@@ -100,7 +100,7 @@ pub struct Cli {
     #[arg(long)]
     pub no_ipv6: bool,
 
-    /// Do not ask for Administrator rights when started without them (Windows).
+    /// Do not ask for Administrator or root rights when started without them.
     #[arg(long)]
     pub no_elevate: bool,
 
@@ -109,8 +109,7 @@ pub struct Cli {
     #[arg(long, hide = true, value_name = "PID")]
     pub attach_console: Option<u32>,
 
-    /// Variable describing that console's terminal, which an elevated copy does not inherit.
-    #[cfg(windows)]
+    /// Variable describing the terminal, which a copy restarted with more rights does not inherit.
     #[arg(long, hide = true, value_name = "NAME=VALUE")]
     pub terminal_env: Vec<String>,
 }
@@ -219,7 +218,6 @@ pub fn run() -> ExitCode {
     {
         return ExitCode::from(NO_CONSOLE_EXIT);
     }
-    #[cfg(windows)]
     for (name, value) in cli
         .terminal_env
         .iter()
@@ -271,20 +269,25 @@ pub fn run() -> ExitCode {
     // Without the rights to block, the interactive session would only watch; a headless run
     // may be writing to a pipe, which a restarted copy would lose.
     if !cli.dry_run && !cli.headless && !cli.no_elevate && !platform.info.is_elevated {
-        // The copy must never ask again, and must keep this user's settings even when another
-        // account approves the prompt.
+        // The copy must never ask again.
         let mut extra_args = vec![OsString::from("--no-elevate")];
-        if cli.config_dir.is_none() {
-            extra_args.push("--config-dir".into());
-            extra_args.push(config_dir.clone().into_os_string());
-        }
-        extra_args.push("--attach-console".into());
-        extra_args.push(std::process::id().to_string().into());
         for name in TERMINAL_ENV {
             if let Ok(value) = std::env::var(name) {
                 extra_args.push("--terminal-env".into());
                 extra_args.push(format!("{name}={value}").into());
             }
+        }
+        if cfg!(windows) {
+            // It must keep this user's settings even when another account approves the prompt.
+            // Under `sudo` the settings directory is the one `sudo routeopt` has always used.
+            if cli.config_dir.is_none() {
+                extra_args.push("--config-dir".into());
+                extra_args.push(config_dir.clone().into_os_string());
+            }
+            extra_args.push("--attach-console".into());
+            extra_args.push(std::process::id().to_string().into());
+        } else {
+            eprintln!("Blocking needs root, asking through sudo (--no-elevate skips this).");
         }
         match crate::platform::relaunch_elevated(&extra_args) {
             // The copy drew nothing, so this process carries on without the rights.

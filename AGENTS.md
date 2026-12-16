@@ -22,7 +22,7 @@ This repository implements `routeopt` (Route Optimizer; Cargo package, library c
 
 - Keep `Cargo.toml` at version `0.0.0`; `build.rs` embeds git-derived version metadata and `.github/workflows/build_release.yml` injects the release version on `v*` tags.
 - Keep existing template capabilities intact (`docker/`, `cli/nodejs/`, `cli/python/`, `.devcontainer/`, `.github/`, `Makefile`, `README*.md`, and all README badges).
-- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends. The exceptions are `scripts/e2e_block.py` and the `#[ignore]`d live tests in the platform backends, which drive the real firewall and run only in the `Live Blocking` CI job on throwaway runners.
+- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends. The exceptions are `scripts/e2e_block.py`, `scripts/e2e_sudo.py` and the `#[ignore]`d live tests in the platform backends, which drive the real firewall and run only in the `Live Blocking` CI job on throwaway runners.
 - Run these checks before opening or updating a pull request:
 
 ```bash
@@ -34,5 +34,5 @@ cargo package --locked --allow-dirty
 pre-commit run -a
 ```
 
-- On Windows, starting the interactive TUI without Administrator rights raises a UAC prompt on the user's desktop. When you run the binary yourself, pass `--dry-run`, `--headless` or `--no-elevate`.
+- Starting the interactive TUI without Administrator or root rights asks for them: a UAC prompt on the user's desktop on Windows, a `sudo` password prompt elsewhere. When you run the binary yourself, pass `--dry-run`, `--headless` or `--no-elevate`.
 - Use short English Conventional Commits for commit messages and PR titles, without implementation details.
