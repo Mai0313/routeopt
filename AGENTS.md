@@ -34,4 +34,5 @@ cargo package --locked --allow-dirty
 pre-commit run -a
 ```
 
+- On Windows, starting the interactive TUI without Administrator rights raises a UAC prompt on the user's desktop. When you run the binary yourself, pass `--dry-run`, `--headless` or `--no-elevate`.
 - Use short English Conventional Commits for commit messages and PR titles, without implementation details.
