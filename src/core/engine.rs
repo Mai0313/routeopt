@@ -20,7 +20,6 @@ use crate::platform::{PlatformBackend, PlatformError};
 const MAX_EVENTS: usize = 200;
 const COMMAND_WAIT_SLICE: Duration = Duration::from_millis(100);
 const REPROBE_DELAY: Duration = Duration::from_millis(400);
-const REPROBE_STALE_MINUTES: i64 = 10;
 const PROBE_CONCURRENCY: usize = 8;
 const SUBNET_ESCALATION_THRESHOLD: usize = 3;
 const NETWORK_RESTART_COOLDOWN: Duration = Duration::from_secs(5);
@@ -1457,19 +1456,33 @@ where
 
         self.handle_quarantined_subnet_traffic(&active_meta, &new_keys);
 
-        let stale_cutoff = now - chrono::Duration::minutes(REPROBE_STALE_MINUTES);
-        let mut candidates: Vec<NodeKey> = active_counts
-            .keys()
-            .filter(|node_key| match self.nodes.get(*node_key) {
-                None => true,
-                Some(node) => {
-                    node.status == NodeStatus::Expired
-                        || (node.status != NodeStatus::Blocked
-                            && node.last_probed.is_none_or(|probed| probed <= stale_cutoff))
-                }
-            })
-            .cloned()
-            .collect();
+        // An interval too large to represent means never.
+        let reprobe_cutoff = i64::try_from(self.config.reprobe_interval_ms)
+            .ok()
+            .and_then(chrono::Duration::try_milliseconds)
+            .and_then(|interval| now.checked_sub_signed(interval))
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        let mut candidates: Vec<NodeKey> = Vec::new();
+        let mut due: Vec<(DateTime<Utc>, NodeKey)> = Vec::new();
+        for node_key in active_counts.keys() {
+            match self.nodes.get(node_key) {
+                Some(node) if node.status == NodeStatus::Blocked => {}
+                Some(node) if node.status != NodeStatus::Expired => match node.last_probed {
+                    Some(probed) if probed > reprobe_cutoff => {}
+                    Some(probed) => due.push((probed, node_key.clone())),
+                    None => candidates.push(node_key.clone()),
+                },
+                _ => candidates.push(node_key.clone()),
+            }
+        }
+        // Re-checks take the longest-waiting nodes first, a batch per poll, so a large node set
+        // cannot hold up the loop.
+        due.sort();
+        candidates.extend(
+            due.into_iter()
+                .take(PROBE_CONCURRENCY)
+                .map(|(_, node_key)| node_key),
+        );
         candidates.sort();
 
         if !candidates.is_empty() && !self.cancel.load(Ordering::SeqCst) {

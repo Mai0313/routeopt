@@ -1720,3 +1720,60 @@ fn shared_ip_across_multiple_ports_isolates_port_rules_and_set_ports() {
 
     handle.shutdown();
 }
+
+#[test]
+fn live_nodes_are_probed_again_and_blocked_once_they_turn_bad() {
+    let dir = TempDirGuard::new("reprobe-interval");
+    let harness = build_harness(true, false);
+    harness
+        .monitor_state
+        .lock()
+        .unwrap()
+        .connections_by_target
+        .insert(
+            "alpha".to_string(),
+            vec![conn(
+                "alpha",
+                1001,
+                Some("/mock/alpha"),
+                51001,
+                "1.2.3.20",
+                443,
+            )],
+        );
+
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_clone = Arc::clone(&calls);
+    let mut handle = spawn_engine_with_prober(
+        EngineOptions {
+            config: AppConfig {
+                reprobe_interval_ms: 60,
+                ..fast_config(&["alpha"])
+            },
+            config_dir: dir.path().to_path_buf(),
+            dry_run: false,
+        },
+        harness.platform,
+        move |_ip, _port, _cfg, _cancel| {
+            let mut count = calls_clone.lock().unwrap();
+            *count += 1;
+            if *count <= 2 {
+                metrics_ok(20.0, 5.0)
+            } else {
+                metrics_ok(400.0, 5.0)
+            }
+        },
+    )
+    .expect("spawn engine");
+
+    // Only the third probe is bad, so a block proves the node was checked again after passing.
+    let snap = wait_for_snapshot(&handle, Duration::from_secs(3), |s| {
+        s.nodes
+            .first()
+            .is_some_and(|n| n.status == NodeStatus::Blocked)
+    });
+    assert_eq!(snap.nodes[0].metrics.unwrap().median_ms, Some(400.0));
+    assert_eq!(*calls.lock().unwrap(), 3);
+
+    handle.shutdown();
+}

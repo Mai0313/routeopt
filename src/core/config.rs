@@ -42,6 +42,8 @@ pub struct AppConfig {
     pub probe_count: usize,
     pub probe_timeout_ms: u64,
     pub poll_interval_ms: u64,
+    /// How often a node that still has live connections is probed again.
+    pub reprobe_interval_ms: u64,
     pub restart_network_service: bool,
 }
 
@@ -64,6 +66,7 @@ impl Default for AppConfig {
             probe_count: 5,
             probe_timeout_ms: 900,
             poll_interval_ms: 1000,
+            reprobe_interval_ms: 30_000,
             restart_network_service: cfg!(windows),
         }
     }
@@ -143,6 +146,7 @@ mod tests {
             assert_eq!(cfg.probe_count, 5);
             assert_eq!(cfg.probe_timeout_ms, 900);
             assert_eq!(cfg.poll_interval_ms, 1000);
+            assert_eq!(cfg.reprobe_interval_ms, 30_000);
             assert_eq!(cfg.restart_network_service, cfg!(windows));
         }
     }
