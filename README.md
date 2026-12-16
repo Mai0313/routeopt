@@ -13,7 +13,7 @@ Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简�
 ## Highlights
 
 - Monitors active TCP connections across one or more target processes and configurable ports, probing CDN node latency, jitter, and reachability.
-- Dynamically blocks slow or unstable CDN nodes using native OS firewalls (Windows Filtering Platform per-app rules on Windows, `pf` anchor rules on macOS).
+- Dynamically blocks slow or unstable CDN nodes using native OS firewalls (Windows Filtering Platform per-app rules on Windows, `pf` anchor rules on macOS, an `nftables` table on Linux).
 - Runs strictly in the foreground with session-ephemeral cooldowns and no background daemon or auto-startup; exiting or closing the terminal clears every firewall rule and leaves a clean slate for the next session.
 - Keeps the headless core and platform layers (`src/core/`, `src/platform/`) completely decoupled from the TUI (`src/tui/`) and CLI (`src/cli/`) so future GUI frontends can share the same engine.
 - Supports `--dry-run` mode for safe inspection without modifying OS firewall rules.
@@ -41,7 +41,7 @@ uv tool install routeopt
 ## Usage
 
 ```bash
-# Run with the mouse-driven Compact TUI (requires Administrator on Windows or sudo on macOS for live blocking)
+# Run with the mouse-driven Compact TUI (requires Administrator on Windows or sudo on macOS and Linux for live blocking)
 routeopt --target douyin
 
 # Inspect connections and latency probes without modifying OS firewall rules

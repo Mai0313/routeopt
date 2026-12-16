@@ -1,5 +1,9 @@
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(unix)]
+mod unix;
 pub mod unsupported;
 #[cfg(windows)]
 pub mod windows;
@@ -154,8 +158,39 @@ pub fn create_platform(dry_run: bool) -> PlatformBackend {
     {
         macos::create_backend(dry_run)
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_backend(dry_run)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         unsupported::create_backend(dry_run)
     }
+}
+
+/// Returns the per-user configuration base directory of whoever ran `sudo`, when running under it.
+///
+/// `sudo` may point `HOME` at root's home, which would hide the invoking user's saved targets.
+pub fn sudo_invoker_config_base() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        let relative = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        unix::sudo_invoker_home().map(|home| home.join(relative))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Gives `path` back to the user who ran `sudo`; does nothing outside `sudo`.
+pub fn restore_invoker_ownership(path: &Path) {
+    #[cfg(unix)]
+    unix::restore_invoker_ownership(path);
+    #[cfg(not(unix))]
+    let _ = path;
 }

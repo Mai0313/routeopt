@@ -13,7 +13,7 @@ Route Optimizer (`routeopt`) 是一款跨平台 CDN 路线优化工具，内置�
 ## 特色
 
 - 支持同时监测多个目标进程与自定义端口的 TCP 连接，并探测各 CDN 节点的延迟、抖动与连通率。
-- 通过原生操作系统防火墙动态封锁高延迟或不稳定的 CDN 节点（Windows 使用 WFP 进程级过滤规则，macOS 使用 `pf` anchor 规则）。
+- 通过原生操作系统防火墙动态封锁高延迟或不稳定的 CDN 节点（Windows 使用 WFP 进程级过滤规则，macOS 使用 `pf` anchor 规则，Linux 使用 `nftables` 表）。
 - 仅在前台运行且封锁与冷却严格限定在当前会话中，不安装后台守护进程或开机自启动；退出或关闭终端时会自动释放本次创建的全部防火墙规则，下次启动保持干净状态。
 - 无界面核心与平台层 (`src/core/`、`src/platform/`) 与 TUI (`src/tui/`)、CLI (`src/cli/`) 完全解耦，便于后续扩展桌面 GUI。
 - 支持 `--dry-run` 模式，在不修改系统防火墙规则的情况下观察连接与探测结果。
@@ -41,7 +41,7 @@ uv tool install routeopt
 ## 使用方式
 
 ```bash
-# 启动支持鼠标操作的 Compact TUI（实际封锁需在 Windows 使用管理员权限或在 macOS 使用 sudo）
+# 启动支持鼠标操作的 Compact TUI（实际封锁需在 Windows 使用管理员权限或在 macOS、Linux 使用 sudo）
 routeopt --target douyin
 
 # 仅监测连接与延迟探测，不写入防火墙规则
