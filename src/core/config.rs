@@ -71,9 +71,7 @@ impl Default for AppConfig {
 
 /// Returns the platform-standard configuration directory for `routeopt`.
 pub fn default_config_dir() -> Result<PathBuf, ConfigError> {
-    let base = crate::platform::sudo_invoker_config_base()
-        .or_else(dirs::config_dir)
-        .ok_or(ConfigError::ConfigDirUnavailable)?;
+    let base = dirs::config_dir().ok_or(ConfigError::ConfigDirUnavailable)?;
     Ok(base.join(APP_DIR_NAME))
 }
 
@@ -92,9 +90,7 @@ pub fn save_config(dir: &Path, config: &AppConfig) -> Result<(), ConfigError> {
     fs::create_dir_all(dir)?;
     let path = dir.join(CONFIG_FILE_NAME);
     let content = serde_json::to_string_pretty(config)?;
-    fs::write(&path, content)?;
-    crate::platform::restore_invoker_ownership(dir);
-    crate::platform::restore_invoker_ownership(&path);
+    fs::write(path, content)?;
     Ok(())
 }
 

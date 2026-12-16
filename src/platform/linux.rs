@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
@@ -133,7 +133,7 @@ impl ConnectionMonitor for LinuxMonitor {
 pub struct LinuxBlocker {
     initialized: bool,
     ports: BTreeSet<u16>,
-    elements: HashSet<(String, String)>,
+    elements: HashMap<String, BTreeSet<String>>,
 }
 
 impl LinuxBlocker {
@@ -158,28 +158,26 @@ impl LinuxBlocker {
             ));
         }
         self.ensure_port_registered(port)?;
-        let key = (target.set_name(port), target.element.clone());
-        if self.elements.contains(&key) {
+        let set = target.set_name(port);
+        let mut members = self.elements.get(&set).cloned().unwrap_or_default();
+        if !members.insert(target.element.clone()) {
             return Ok(());
         }
-        run_nft(&format!(
-            "add element {NFT_TABLE} {} {{ {} }}\n",
-            key.0, key.1
-        ))?;
-        self.elements.insert(key);
+        run_nft(&render_set_contents(&set, &members))?;
+        self.elements.insert(set, members);
         Ok(())
     }
 
     fn remove_element(&mut self, target: &BlockTarget, port: u16) -> Result<(), PlatformError> {
-        let key = (target.set_name(port), target.element.clone());
-        if !self.elements.contains(&key) {
+        let set = target.set_name(port);
+        let Some(mut members) = self.elements.get(&set).cloned() else {
+            return Ok(());
+        };
+        if !members.remove(&target.element) {
             return Ok(());
         }
-        run_nft(&format!(
-            "delete element {NFT_TABLE} {} {{ {} }}\n",
-            key.0, key.1
-        ))?;
-        self.elements.remove(&key);
+        run_nft(&render_set_contents(&set, &members))?;
+        self.elements.insert(set, members);
         Ok(())
     }
 }
@@ -258,10 +256,11 @@ impl RouteBlocker for LinuxBlocker {
         if !self.initialized {
             return Ok(());
         }
+        run_nft(&format!("delete table {NFT_TABLE}\n"))?;
         self.initialized = false;
         self.ports.clear();
         self.elements.clear();
-        run_nft(&format!("delete table {NFT_TABLE}\n"))
+        Ok(())
     }
 
     fn capabilities(&self) -> BlockerCapabilities {
@@ -410,7 +409,11 @@ fn render_port(port: u16, sets: &mut String, rules: &mut String) {
         };
         for is_subnet in [false, true] {
             let name = set_name(is_subnet, is_v6, port);
-            let flags = if is_subnet { " flags interval;" } else { "" };
+            let flags = if is_subnet {
+                " flags interval; auto-merge;"
+            } else {
+                ""
+            };
             let _ = writeln!(sets, "\tset {name} {{ type {addr_type};{flags} }}");
             let _ = writeln!(
                 rules,
@@ -430,6 +433,23 @@ fn render_table(ports: &BTreeSet<u16>) -> String {
     format!(
         "add table {NFT_TABLE}\ndelete table {NFT_TABLE}\ntable {NFT_TABLE} {{\n{sets}\tchain {NFT_CHAIN} {{\n\t\ttype filter hook output priority 0; policy accept;\n{rules}\t}}\n}}\n"
     )
+}
+
+/// Renders a script that replaces a set's contents in one transaction.
+///
+/// Subnets may overlap, and an interval set merges those into one element that could not be
+/// deleted piecewise, so every change rewrites the set from the members still wanted.
+fn render_set_contents(set: &str, members: &BTreeSet<String>) -> String {
+    let mut script = format!("flush set {NFT_TABLE} {set}\n");
+    if !members.is_empty() {
+        let list = members
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(script, "add element {NFT_TABLE} {set} {{ {list} }}");
+    }
+    script
 }
 
 /// Renders a script that adds one more port's sets and rules to the live table.
@@ -467,8 +487,9 @@ fn run_nft(script: &str) -> Result<(), PlatformError> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
+    // A failed write means nft already exited; its status and stderr say why.
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(script.as_bytes())?;
+        let _ = stdin.write_all(script.as_bytes());
     }
     let output = child.wait_with_output()?;
     if output.status.success() {
@@ -742,9 +763,9 @@ mod tests {
                  delete table inet routeopt\n\
                  table inet routeopt {\n\
                  \tset host4_443 { type ipv4_addr; }\n\
-                 \tset net4_443 { type ipv4_addr; flags interval; }\n\
+                 \tset net4_443 { type ipv4_addr; flags interval; auto-merge; }\n\
                  \tset host6_443 { type ipv6_addr; }\n\
-                 \tset net6_443 { type ipv6_addr; flags interval; }\n\
+                 \tset net6_443 { type ipv6_addr; flags interval; auto-merge; }\n\
                  \tchain output {\n\
                  \t\ttype filter hook output priority 0; policy accept;\n\
                  \t\ttcp dport 443 ip daddr @host4_443 reject with tcp reset\n\
@@ -761,9 +782,9 @@ mod tests {
             assert_eq!(
                 render_port_additions(8443),
                 "add set inet routeopt host4_8443 { type ipv4_addr; }\n\
-                 add set inet routeopt net4_8443 { type ipv4_addr; flags interval; }\n\
+                 add set inet routeopt net4_8443 { type ipv4_addr; flags interval; auto-merge; }\n\
                  add set inet routeopt host6_8443 { type ipv6_addr; }\n\
-                 add set inet routeopt net6_8443 { type ipv6_addr; flags interval; }\n\
+                 add set inet routeopt net6_8443 { type ipv6_addr; flags interval; auto-merge; }\n\
                  add rule inet routeopt output tcp dport 8443 ip daddr @host4_8443 reject with tcp reset\n\
                  add rule inet routeopt output tcp dport 8443 ip daddr @net4_8443 reject with tcp reset\n\
                  add rule inet routeopt output tcp dport 8443 ip6 daddr @host6_8443 reject with tcp reset\n\
@@ -784,6 +805,69 @@ mod tests {
             let v6 = BlockTarget::from_subnet("2408:8000:1234:abcd::1/48").unwrap();
             assert_eq!(v6.element, "2408:8000:1234::/48");
             assert_eq!(v6.set_name(8443), "net6_8443");
+        }
+
+        #[test]
+        fn renders_a_whole_set_replacement() {
+            let members = BTreeSet::from(["10.0.0.0/8".to_string(), "10.1.2.0/24".to_string()]);
+            assert_eq!(
+                render_set_contents("net4_443", &members),
+                "flush set inet routeopt net4_443\n\
+                 add element inet routeopt net4_443 { 10.0.0.0/8, 10.1.2.0/24 }\n"
+            );
+            assert_eq!(
+                render_set_contents("net4_443", &BTreeSet::new()),
+                "flush set inet routeopt net4_443\n"
+            );
+        }
+
+        fn live_table() -> Option<String> {
+            let output = Command::new(nft_binary().unwrap())
+                .args(["list", "table", "inet", "routeopt"])
+                .output()
+                .unwrap();
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        }
+
+        /// Drives the real nftables backend, so it needs root and runs only in the `Live Blocking` CI job.
+        #[test]
+        #[ignore = "changes real firewall state"]
+        fn live_blocker_applies_and_removes_rules() {
+            let mut blocker = LinuxBlocker::default();
+            blocker.initialize(&[443]).unwrap();
+            let ip: IpAddr = "192.0.2.10".parse().unwrap();
+
+            blocker.block_ip(None, ip, 443).unwrap();
+            blocker.block_ip(None, ip, 8443).unwrap();
+            blocker
+                .block_ip(None, "2001:db8::10".parse().unwrap(), 443)
+                .unwrap();
+            blocker.block_subnet(None, "192.0.2.0/24", 443).unwrap();
+            blocker.block_subnet(None, "192.0.0.0/16", 443).unwrap();
+            blocker.block_subnet(None, "2001:db8::/48", 443).unwrap();
+            let table = live_table().unwrap();
+            assert!(table.contains("192.0.2.10"), "{table}");
+            assert!(table.contains("host4_8443"), "{table}");
+            assert!(table.contains("2001:db8::10"), "{table}");
+            assert!(table.contains("192.0.0.0/16"), "{table}");
+            assert!(table.contains("2001:db8::/48"), "{table}");
+
+            blocker.unblock_subnet(None, "192.0.0.0/16", 443).unwrap();
+            blocker.unblock_ip(None, ip, 443).unwrap();
+            let table = live_table().unwrap();
+            assert!(table.contains("192.0.2.0/24"), "{table}");
+            assert!(!table.contains("192.0.0.0/16"), "{table}");
+            assert!(table.contains("192.0.2.10"), "{table}");
+
+            blocker.clear_all().unwrap();
+            let table = live_table().unwrap();
+            assert!(!table.contains("192.0.2."), "{table}");
+
+            blocker.shutdown().unwrap();
+            assert_eq!(live_table(), None);
         }
 
         #[test]

@@ -129,6 +129,12 @@ jobs:
         run: |
           sudo python3 scripts/e2e_block.py target/debug/routeopt
 
+      - name: Exercise the nftables backend
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          binary=$(cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.executable != null and .target.kind[0] == "lib") | .executable')
+          sudo "$binary" live_blocker --ignored
+
       - name: Block and release a live node (Windows)
         if: ${{ runner.os == 'Windows' }}
         run: |

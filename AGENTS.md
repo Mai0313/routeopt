@@ -4,7 +4,7 @@ This repository implements `routeopt` (Route Optimizer; Cargo package, library c
 
 ## Architecture Boundaries
 
-- `src/core/` (`mod.rs`, `model.rs`, `config.rs`, `probe.rs`, `engine.rs`) and `src/platform/` (`mod.rs`, `windows.rs`, `macos.rs`, `linux.rs`, `unix.rs`, `unsupported.rs`) are strictly headless. They must have zero imports from `src/tui/`, `src/cli/`, `ratatui`, or `crossterm` so future GUI frontends can depend on the headless library API without terminal coupling.
+- `src/core/` (`mod.rs`, `model.rs`, `config.rs`, `probe.rs`, `engine.rs`) and `src/platform/` (`mod.rs`, `windows.rs`, `macos.rs`, `linux.rs`, `unsupported.rs`) are strictly headless. They must have zero imports from `src/tui/`, `src/cli/`, `ratatui`, or `crossterm` so future GUI frontends can depend on the headless library API without terminal coupling.
 - `src/tui/` (`mod.rs`, `theme.rs`, `layout.rs`, `hit.rs`) isolates terminal rendering, palette theming, layout, and mouse/keyboard interaction.
 - `src/cli/` (`mod.rs`) owns CLI argument parsing, configuration loading, signal handling, engine lifecycle wiring, and TUI or headless dispatch. `src/main.rs` stays a thin entry point delegating to `routeopt::cli::run()`.
 - OS-specific APIs stay isolated behind the traits in `src/platform/mod.rs` (`ConnectionMonitor`, `RouteBlocker`, `ProcessHelper`), with `windows.rs`, `macos.rs`, `linux.rs`, and `unsupported.rs` cleanly separated so each target builds without another platform's crates.
@@ -22,7 +22,7 @@ This repository implements `routeopt` (Route Optimizer; Cargo package, library c
 
 - Keep `Cargo.toml` at version `0.0.0`; `build.rs` embeds git-derived version metadata and `.github/workflows/build_release.yml` injects the release version on `v*` tags.
 - Keep existing template capabilities intact (`docker/`, `cli/nodejs/`, `cli/python/`, `.devcontainer/`, `.github/`, `Makefile`, `README*.md`, and all README badges).
-- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends. The exception is `scripts/e2e_block.py`, which drives the real firewall backend and runs only in the `Live Blocking` CI job on throwaway runners.
+- Never touch real user config directories, OS firewall state, or live processes in automated unit or integration tests; use temporary directories and mock or dry-run backends. The exceptions are `scripts/e2e_block.py` and the `#[ignore]`d live tests in the platform backends, which drive the real firewall and run only in the `Live Blocking` CI job on throwaway runners.
 - Run these checks before opening or updating a pull request:
 
 ```bash
