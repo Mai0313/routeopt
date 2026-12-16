@@ -32,8 +32,8 @@ def read_some(terminal: int) -> bytes:
         return b""
 
 
-def run(binary: str, extra_args: list[str]) -> tuple[bytes | None, int | None]:
-    """Runs routeopt on a terminal of its own; returns the rights it shows and its exit code."""
+def run(binary: str, extra_args: list[str]) -> tuple[int | None, bytes]:
+    """Runs routeopt on a terminal of its own; returns its exit code and what it wrote."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as config_dir:
         pid, terminal = pty.fork()
         if pid == 0:
@@ -42,22 +42,20 @@ def run(binary: str, extra_args: list[str]) -> tuple[bytes | None, int | None]:
             os.execv(binary, [binary, "--config-dir", config_dir, *extra_args])
 
         seen = b""
+        pressed = False
         deadline = time.monotonic() + 60
-        while time.monotonic() < deadline and not any(marker in seen for marker in MARKERS):
-            seen += read_some(terminal)
-        shown = next((marker for marker in MARKERS if marker in seen), None)
-
-        os.write(terminal, b"q")
-        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            # The terminal has to keep draining, or the interface blocks on its last writes.
-            read_some(terminal)
+            # The terminal has to keep draining, or the interface blocks on its writes.
+            seen += read_some(terminal)
             finished, status = os.waitpid(pid, os.WNOHANG)
             if finished:
-                return shown, os.waitstatus_to_exitcode(status)
+                return os.waitstatus_to_exitcode(status), seen + read_some(terminal)
+            if not pressed and any(marker in seen for marker in MARKERS):
+                os.write(terminal, b"q")
+                pressed = True
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
-        return shown, None
+        return None, seen
 
 
 def main() -> int:
@@ -67,14 +65,12 @@ def main() -> int:
         return 1
 
     for extra_args, expected in (["--no-elevate"], b"OBSERVE ONLY"), ([], b"ADMIN"):
-        shown, exit_code = run(binary, extra_args)
-        label = " ".join(extra_args) or "no flags"
-        print(f"{label}: shows {shown.decode() if shown else 'nothing'}, exit code {exit_code}")
-        if shown != expected:
-            print(f"FAIL: expected {expected.decode()}")
-            return 1
-        if exit_code != 0:
-            print("FAIL: did not close cleanly on a key typed on its terminal")
+        exit_code, seen = run(binary, extra_args)
+        shown = next((marker.decode() for marker in MARKERS if marker in seen), "nothing")
+        print(f"{' '.join(extra_args) or 'no flags'}: shows {shown}, exit code {exit_code}")
+        if shown != expected.decode() or exit_code != 0:
+            print(f"FAIL: expected {expected.decode()} and a clean exit on a key; it wrote:")
+            print(ascii(seen[-800:].decode(errors="replace")))
             return 1
     print("PASS: routeopt got root through sudo and kept its terminal")
     return 0

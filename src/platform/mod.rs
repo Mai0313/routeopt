@@ -159,12 +159,18 @@ pub fn relaunch_elevated(extra_args: &[std::ffi::OsString]) -> Option<u32> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        use std::process::Command;
+        use std::process::{Command, Stdio};
 
         let exe = std::env::current_exe().ok()?;
-        // Asking on its own first leaves this process running when the password is refused.
-        let asked = Command::new("sudo").arg("-v").status();
-        if asked.is_ok_and(|status| status.success()) {
+        // Asking whether the command is allowed settles the password first, and leaves this
+        // process running when the answer is no.
+        let allowed = Command::new("sudo")
+            .args(["-l", "--"])
+            .arg(&exe)
+            .args(&args)
+            .stdout(Stdio::null())
+            .status();
+        if allowed.is_ok_and(|status| status.success()) {
             let _ = Command::new("sudo").arg("--").arg(exe).args(args).exec();
         }
         None
