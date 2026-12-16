@@ -103,7 +103,29 @@ pub struct Cli {
     /// Do not ask for Administrator rights when started without them (Windows).
     #[arg(long)]
     pub no_elevate: bool,
+
+    /// Process whose console this elevated copy takes over.
+    #[cfg(windows)]
+    #[arg(long, hide = true, value_name = "PID")]
+    pub attach_console: Option<u32>,
+
+    /// Variable describing that console's terminal, which an elevated copy does not inherit.
+    #[cfg(windows)]
+    #[arg(long, hide = true, value_name = "NAME=VALUE")]
+    pub terminal_env: Vec<String>,
 }
+
+/// Exit code of an elevated copy that could not reach the console it was started for.
+const NO_CONSOLE_EXIT: u8 = 3;
+
+/// Variables the interface reads to learn what the terminal can show.
+const TERMINAL_ENV: [&str; 5] = [
+    "WT_SESSION",
+    "TERM_PROGRAM",
+    "COLORFGBG",
+    "NO_COLOR",
+    "TERM",
+];
 
 /// Parses a `TARGET=PATH` CLI argument for `--app-path`.
 pub fn parse_app_path(raw: &str) -> Result<(String, PathBuf), String> {
@@ -191,6 +213,22 @@ pub fn apply_cli_overrides(config: &mut AppConfig, cli: &Cli) {
 pub fn run() -> ExitCode {
     let cli = Cli::parse();
 
+    #[cfg(windows)]
+    if let Some(pid) = cli.attach_console
+        && crate::platform::windows::attach_console(pid).is_err()
+    {
+        return ExitCode::from(NO_CONSOLE_EXIT);
+    }
+    #[cfg(windows)]
+    for (name, value) in cli
+        .terminal_env
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+    {
+        // SAFETY: no other thread has been started yet.
+        unsafe { std::env::set_var(name, value) };
+    }
+
     if cli.version {
         println!("routeopt v{}", crate::version());
         println!(
@@ -231,7 +269,7 @@ pub fn run() -> ExitCode {
 
     let platform = create_platform(cli.dry_run);
     // Without the rights to block, the interactive session would only watch; a headless run
-    // keeps its console, which a restarted copy would lose.
+    // may be writing to a pipe, which a restarted copy would lose.
     if !cli.dry_run && !cli.headless && !cli.no_elevate && !platform.info.is_elevated {
         // The copy must never ask again, and must keep this user's settings even when another
         // account approves the prompt.
@@ -240,8 +278,20 @@ pub fn run() -> ExitCode {
             extra_args.push("--config-dir".into());
             extra_args.push(config_dir.clone().into_os_string());
         }
-        if crate::platform::relaunch_elevated(&extra_args) {
-            return ExitCode::SUCCESS;
+        extra_args.push("--attach-console".into());
+        extra_args.push(std::process::id().to_string().into());
+        for name in TERMINAL_ENV {
+            if let Ok(value) = std::env::var(name) {
+                extra_args.push("--terminal-env".into());
+                extra_args.push(format!("{name}={value}").into());
+            }
+        }
+        match crate::platform::relaunch_elevated(&extra_args) {
+            // The copy drew nothing, so this process carries on without the rights.
+            Some(exit_code) if exit_code == u32::from(NO_CONSOLE_EXIT) => {}
+            Some(0) => return ExitCode::SUCCESS,
+            Some(_) => return ExitCode::FAILURE,
+            None => {}
         }
     }
     let options = EngineOptions {
@@ -260,6 +310,21 @@ pub fn run() -> ExitCode {
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&stop_flag, &engine, &shutdown_done);
+
+    #[cfg(windows)]
+    if let Some(pid) = cli.attach_console {
+        // This copy is the session of the process that started it, and ends with it.
+        let stop = Arc::clone(&stop_flag);
+        let cancel = engine.cancel_flag();
+        let commands = engine.command_sender();
+        thread::spawn(move || {
+            if crate::platform::windows::wait_for_exit(pid) {
+                stop.store(true, Ordering::SeqCst);
+                cancel.store(true, Ordering::SeqCst);
+                let _ = commands.send(EngineCommand::Shutdown);
+            }
+        });
+    }
 
     let exit_code = if cli.headless {
         run_headless(engine, &stop_flag);
