@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,9 +20,6 @@ use crate::platform::{PlatformBackend, PlatformError};
 const MAX_EVENTS: usize = 200;
 const COMMAND_WAIT_SLICE: Duration = Duration::from_millis(100);
 const REPROBE_DELAY: Duration = Duration::from_millis(400);
-/// Probes kept per node to judge loss that no single probe shows.
-const LOSS_WINDOW_PROBES: usize = 6;
-const LOSS_WINDOW_MIN_PROBES: usize = 3;
 const PROBE_CONCURRENCY: usize = 8;
 const SUBNET_ESCALATION_THRESHOLD: usize = 3;
 const NETWORK_RESTART_COOLDOWN: Duration = Duration::from_secs(5);
@@ -182,8 +179,6 @@ struct EngineState<F> {
     target_states: HashMap<String, TargetInfo>,
     runtime_overrides: HashMap<String, PathBuf>,
     nodes: HashMap<NodeKey, NodeRecord>,
-    /// Successes and attempts of each node's most recent probes, oldest first.
-    loss_windows: HashMap<NodeKey, VecDeque<(usize, usize)>>,
     subnets: HashMap<SubnetKey, SubnetRecord>,
     events: Vec<EngineEvent>,
     next_event_id: u64,
@@ -226,7 +221,6 @@ where
             target_states: HashMap::new(),
             runtime_overrides,
             nodes: HashMap::new(),
-            loss_windows: HashMap::new(),
             subnets: HashMap::new(),
             events: Vec::new(),
             next_event_id: 1,
@@ -1462,8 +1456,12 @@ where
 
         self.handle_quarantined_subnet_traffic(&active_meta, &new_keys);
 
-        let reprobe_cutoff =
-            now - chrono::Duration::milliseconds(self.config.reprobe_interval_ms as i64);
+        // An interval too large to represent means never.
+        let reprobe_cutoff = i64::try_from(self.config.reprobe_interval_ms)
+            .ok()
+            .and_then(chrono::Duration::try_milliseconds)
+            .and_then(|interval| now.checked_sub_signed(interval))
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
         let mut candidates: Vec<NodeKey> = Vec::new();
         let mut due: Vec<(DateTime<Utc>, NodeKey)> = Vec::new();
         for node_key in active_counts.keys() {
@@ -1491,8 +1489,6 @@ where
             self.probe_and_evaluate_candidates(&candidates, &active_counts, &active_meta);
         }
 
-        self.loss_windows
-            .retain(|node_key, _| self.nodes.contains_key(node_key));
         self.refresh_subnet_counts();
     }
 
@@ -1753,25 +1749,6 @@ where
         let ip = node_key.2;
         let prefix = subnet_prefix(ip);
 
-        let window = self.loss_windows.entry(node_key.clone()).or_default();
-        window.push_back((metrics.success, metrics.total));
-        if window.len() > LOSS_WINDOW_PROBES {
-            window.pop_front();
-        }
-        let (window_ok, window_total) = window
-            .iter()
-            .fold((0, 0), |(ok, total), &(s, t)| (ok + s, total + t));
-        // Half the loss one probe may show is too much once it keeps recurring.
-        let sustained_floor = (self.config.min_success_rate + 1.0) / 2.0;
-        let sustained_loss = !confirmed_bad
-            && window.len() >= LOSS_WINDOW_MIN_PROBES
-            && (window_ok as f64) < window_total as f64 * sustained_floor;
-        let window_probes = window.len();
-        let confirmed_bad = confirmed_bad || sustained_loss;
-        if confirmed_bad {
-            self.loss_windows.remove(&node_key);
-        }
-
         let entry = self.nodes.entry(node_key).or_insert_with(|| NodeRecord {
             ip,
             family: IpFamily::from_ip(ip),
@@ -1811,11 +1788,7 @@ where
             entry.consecutive_bad = entry.consecutive_bad.saturating_add(1);
             entry.status = NodeStatus::Blocked;
             let cooldown = chrono::Duration::minutes(self.config.cooldown_minutes as i64);
-            let reason = if sustained_loss {
-                format!("ok {window_ok}/{window_total} over {window_probes} probes")
-            } else {
-                format_block_reason(&metrics)
-            };
+            let reason = format_block_reason(&metrics);
             entry.blocked_at = Some(now);
             entry.blocked_until = Some(now + cooldown);
             entry.block_reason = Some(reason.clone());
