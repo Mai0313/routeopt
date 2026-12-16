@@ -41,7 +41,7 @@ uv tool install routeopt
 ## Usage
 
 ```bash
-# Run with the mouse-driven Compact TUI (requires Administrator on Windows or sudo on macOS and Linux for live blocking)
+# Run with the mouse-driven Compact TUI (live blocking needs Administrator rights on Windows, which it asks for, or sudo on macOS and Linux)
 routeopt --target douyin
 
 # Inspect connections and latency probes without modifying OS firewall rules
@@ -78,6 +78,7 @@ routeopt --version
 | `--probe <IP[:PORT]>`      | Run a one-shot TCP probe against `IP` (default port `443`) or `IP:PORT` without touching OS firewall rules. |
 | `--no-auto-block`          | Start with automatic blocking paused.                                                                       |
 | `--no-ipv6`                | Disable IPv6 monitoring and blocking.                                                                       |
+| `--no-elevate`             | Do not ask for Administrator rights when started without them (Windows).                                    |
 
 ### TUI Mouse & Keybindings
 

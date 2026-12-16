@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -98,6 +99,10 @@ pub struct Cli {
     /// Disable IPv6 monitoring and blocking.
     #[arg(long)]
     pub no_ipv6: bool,
+
+    /// Do not ask for Administrator rights when started without them (Windows).
+    #[arg(long)]
+    pub no_elevate: bool,
 }
 
 /// Parses a `TARGET=PATH` CLI argument for `--app-path`.
@@ -225,6 +230,20 @@ pub fn run() -> ExitCode {
     let shutdown_guard = ShutdownGuard::new(Arc::clone(&shutdown_done));
 
     let platform = create_platform(cli.dry_run);
+    // Without the rights to block, the interactive session would only watch; a headless run
+    // keeps its console, which a restarted copy would lose.
+    if !cli.dry_run && !cli.headless && !cli.no_elevate && !platform.info.is_elevated {
+        // The copy must never ask again, and must keep this user's settings even when another
+        // account approves the prompt.
+        let mut extra_args = vec![OsString::from("--no-elevate")];
+        if cli.config_dir.is_none() {
+            extra_args.push("--config-dir".into());
+            extra_args.push(config_dir.clone().into_os_string());
+        }
+        if crate::platform::relaunch_elevated(&extra_args) {
+            return ExitCode::SUCCESS;
+        }
+    }
     let options = EngineOptions {
         config,
         config_dir,
