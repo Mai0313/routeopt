@@ -135,6 +135,11 @@ jobs:
           binary=$(cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.executable != null and .target.kind[0] == "lib") | .executable')
           sudo "$binary" live_blocker --ignored
 
+      - name: Ask for root through sudo
+        if: ${{ runner.os != 'Windows' }}
+        run: |
+          python3 scripts/e2e_sudo.py target/debug/routeopt
+
       - name: Block and release a live node (Windows)
         if: ${{ runner.os == 'Windows' }}
         run: |

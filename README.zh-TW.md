@@ -41,7 +41,7 @@ uv tool install routeopt
 ## 使用方式
 
 ```bash
-# 啟動支援滑鼠操作的 Compact TUI（實際封鎖在 Windows 需要系統管理員權限，啟動時會自動要求；在 macOS、Linux 需使用 sudo）
+# 啟動支援滑鼠操作的 Compact TUI（實際封鎖在 Windows 需要系統管理員權限，在 macOS、Linux 需要 root；啟動時會透過 UAC 或 sudo 要求）
 routeopt --target douyin
 
 # 僅監測連線與延遲探測，不寫入防火牆規則
@@ -78,7 +78,7 @@ routeopt --version
 | `--probe <IP[:PORT]>`      | 對 `IP`（預設埠 `443`）或 `IP:PORT` 執行單次 TCP 探測，不修改防火牆規則也不啟動 TUI。 |
 | `--no-auto-block`          | 啟動時先暫停自動封鎖。                                                                |
 | `--no-ipv6`                | 停用 IPv6 連線監測與封鎖。                                                            |
-| `--no-elevate`             | 未以系統管理員權限啟動時，不跳出提權提示（Windows）。                                 |
+| `--no-elevate`             | 未以系統管理員或 root 權限啟動時，不要求提權。                                        |
 
 ### TUI 滑鼠與快捷鍵
 
